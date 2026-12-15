@@ -1,0 +1,1662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FlexSense — Multi-Node Telemetry &amp; Fleet Config</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f141c;
+      --panel: #171f2b;
+      --panel-2: #1e293b;
+      --border: #2c3a4f;
+      --text: #e6edf5;
+      --muted: #93a4bc;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.45;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.05rem;
+    }
+
+    .badge {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--accent);
+    }
+
+    .status-dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 6px;
+      background: var(--warn);
+    }
+    .status-dot.connected { background: var(--ok); }
+    .status-dot.error { background: var(--err); }
+
+    .container {
+      max-width: 1480px;
+      margin: 0 auto;
+      padding: 18px 20px 36px;
+      display: grid;
+      grid-template-columns: 390px 1fr;
+      gap: 18px;
+    }
+
+    @media (max-width: 1060px) {
+      .container { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 0.95rem;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+
+    .field {
+      margin-bottom: 11px;
+    }
+
+    label {
+      display: block;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    input, select, button, textarea {
+      width: 100%;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 0.9rem;
+      padding: 8px 10px;
+    }
+
+    input.mono, select.mono, textarea.mono {
+      font-family: var(--mono);
+      font-size: 0.84rem;
+    }
+
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .node-select-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+    }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: opacity 0.15s ease, background 0.15s ease;
+    }
+    button:hover { opacity: 0.92; }
+
+    button.primary {
+      background: #0284c7;
+      border-color: #0ea5e9;
+      color: #fff;
+    }
+
+    button.success {
+      background: #15803d;
+      border-color: #22c55e;
+      color: #fff;
+    }
+
+    button.warn-btn {
+      background: #b45309;
+      border-color: #f59e0b;
+      color: #fff;
+    }
+
+    button.danger-btn {
+      background: #991b1b;
+      border-color: #ef4444;
+      color: #fff;
+    }
+
+    button.secondary {
+      background: var(--panel-2);
+      color: var(--text);
+    }
+
+    button.compact {
+      width: auto;
+      padding: 6px 10px;
+      font-size: 0.8rem;
+    }
+
+    .summary-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 11px 13px;
+    }
+
+    .kpi .k-label {
+      font-size: 0.74rem;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    .kpi .k-val {
+      font-family: var(--mono);
+      font-size: 1.05rem;
+      font-weight: 700;
+      margin-top: 3px;
+    }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+      gap: 10px;
+    }
+
+    .metric-tile {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+
+    .metric-tile .m-top {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    .metric-tile .m-name {
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-top: 4px;
+    }
+
+    .metric-tile .m-val {
+      font-family: var(--mono);
+      font-size: 1.2rem;
+      font-weight: 700;
+      margin-top: 2px;
+      color: #fff;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .toolbar .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .toolbar input, .toolbar select, .toolbar button {
+      width: auto;
+      padding: 6px 10px;
+      font-size: 0.82rem;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.83rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      color: var(--muted);
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      position: sticky;
+      top: 0;
+      background: var(--panel);
+      z-index: 1;
+    }
+
+    td.mono { font-family: var(--mono); font-size: 0.78rem; }
+
+    tr.node-row-selected {
+      background: rgba(56, 189, 248, 0.1);
+    }
+
+    .table-wrap {
+      max-height: 360px;
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
+    .event-log-wrap {
+      max-height: 290px;
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel-2);
+    }
+
+    .event-item {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      display: grid;
+      grid-template-columns: 74px 72px 72px 1fr;
+      gap: 8px;
+      align-items: start;
+    }
+
+    .event-item:last-child { border-bottom: none; }
+
+    .ev-cat {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-weight: 700;
+      text-align: center;
+      border: 1px solid var(--border);
+      background: var(--panel);
+    }
+    .ev-cat.CONFIG { color: var(--ok); border-color: var(--ok); }
+    .ev-cat.STATUS { color: var(--accent); border-color: var(--accent); }
+    .ev-cat.OTA    { color: var(--warn); border-color: var(--warn); }
+    .ev-cat.ACK    { color: #c084fc; border-color: #c084fc; }
+    .ev-cat.SYS    { color: var(--muted); }
+
+    .chip {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      padding: 2px 6px;
+      margin: 1px 3px 1px 0;
+      border-radius: 5px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+    }
+
+    .ota-pill {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--muted);
+    }
+    .ota-pill.downloading { color: var(--accent); border-color: var(--accent); }
+    .ota-pill.completed   { color: var(--ok); border-color: var(--ok); }
+    .ota-pill.failed      { color: var(--err); border-color: var(--err); }
+    .ota-pill.deferred    { color: var(--warn); border-color: var(--warn); }
+
+    .ack-box {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 8px 10px;
+      color: var(--muted);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .hint {
+      font-size: 0.76rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>FlexSense Telemetry &amp; Fleet Config</span>
+      <span class="badge">Profiles A–E</span>
+      <span class="badge">Multi-Node</span>
+      <span class="badge">MYT (UTC+8)</span>
+    </div>
+    <div>
+      <span id="connDot" class="status-dot"></span>
+      <span id="connText" class="mono" style="font-size:0.84rem;">Disconnected</span>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- LEFT COLUMN: MQTT CONNECTION, OTA TRIGGER & REMOTE CONFIG -->
+    <div>
+      <div class="card">
+        <h2>MQTT Broker &amp; Topic</h2>
+        <div class="field">
+          <label for="brokerUrl">WebSocket Broker URL</label>
+          <input id="brokerUrl" class="mono" type="text" value="wss://broker.hivemq.com:8884/mqtt" />
+          <div class="hint">HiveMQ WebSockets: wss://broker.hivemq.com:8884/mqtt or ws://broker.hivemq.com:8000/mqtt</div>
+        </div>
+        <div class="row-2">
+          <div class="field">
+            <label for="topicPrefix">Topic Prefix</label>
+            <input id="topicPrefix" class="mono" type="text" value="jkajgfiHnfks/sensor" />
+          </div>
+          <div class="field">
+            <label for="nodeSelect">Target Node ID</label>
+            <div class="node-select-row">
+              <select id="nodeSelect" class="mono" title="Select target Node ID">
+                <option value="34E3EC" selected>34E3EC</option>
+              </select>
+              <button id="btnAddNode" class="secondary compact" type="button" title="Add a Node ID">+ Node</button>
+            </div>
+            <div class="hint">Auto-discovers nodes from MQTT traffic.</div>
+          </div>
+        </div>
+        <div class="row-2">
+          <div class="field">
+            <label for="mqttUser">Username (Optional)</label>
+            <input id="mqttUser" type="text" placeholder="Optional" />
+          </div>
+          <div class="field">
+            <label for="mqttPass">Password (Optional)</label>
+            <input id="mqttPass" type="password" placeholder="Optional" />
+          </div>
+        </div>
+        <div class="btn-row">
+          <button id="btnConnect" class="primary" type="button">Connect</button>
+          <button id="btnDisconnect" class="secondary" type="button">Disconnect</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Trigger OTA Update</h2>
+        <div class="field">
+          <label for="otaTargetNode">Target Node ID</label>
+          <select id="otaTargetNode" class="mono">
+            <option value="34E3EC" selected>34E3EC</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="otaUrl">Firmware Binary URL (.bin)</label>
+          <input id="otaUrl" class="mono" type="text"
+            value="https://raw.githubusercontent.com/vwdiy2u/firmware/main/flexsenseR2.ino.bin" />
+        </div>
+        <div class="field">
+          <label>OTA Target Topic (QoS 1, Retained)</label>
+          <div id="otaTargetTopic" class="ack-box">jkajgfiHnfks/sensor/34E3EC/ota/set</div>
+        </div>
+        <div class="btn-row">
+          <button id="btnTriggerOta" class="warn-btn" type="button" style="flex:1;">Trigger OTA</button>
+          <button id="btnClearOta" class="secondary" type="button" style="flex:1;">Clear Retained OTA</button>
+        </div>
+        <div class="btn-row">
+          <button id="btnQueueAllOta" class="secondary" type="button" style="flex:1;" title="Publish OTA URL to all known nodes">OTA All Known Nodes</button>
+          <button id="btnResetOtaBadge" class="secondary" type="button" style="flex:1;">Reset / Mark Failed</button>
+        </div>
+        <div class="field" style="margin-top:10px; margin-bottom:0;">
+          <label>Latest OTA State (Selected OTA Node)</label>
+          <div>
+            <span id="otaStateBadge" class="ota-pill">NONE</span>
+            <span id="otaStateDetail" class="mono hint" style="margin-left:6px;">No OTA event received yet</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Remote Configuration</h2>
+        <div class="hint" style="margin-top:-6px; margin-bottom:10px;">
+          Values are never auto-overwritten when status/config messages arrive.
+        </div>
+        <div class="field">
+          <label for="cfgProfile">Active Profile</label>
+          <select id="cfgProfile" class="mono">
+            <option value="A">A — 1-Wire / Pulse (GPIO26)</option>
+            <option value="B">B — 2x Analog (AIN1 / AIN2)</option>
+            <option value="C">C — Switched VBATT + 2x Analog</option>
+            <option value="D">D — RS-485 MODBUS</option>
+            <option value="E">E — I²C Multi-Sensor Bus (GPIO19)</option>
+          </select>
+        </div>
+        <div class="row-2">
+          <div class="field">
+            <label for="cfgWake">Wake Interval (s, 0 = off)</label>
+            <input id="cfgWake" class="mono" type="number" min="0" placeholder="e.g. 60 or 0" />
+          </div>
+          <div class="field">
+            <label for="cfgFlush">Flush Interval (s)</label>
+            <input id="cfgFlush" class="mono" type="number" min="0" placeholder="e.g. 3600" />
+          </div>
+        </div>
+        <div class="row-2">
+          <div class="field">
+            <label for="cfgFlushHour">Flush Hour (0-23, -1 off)</label>
+            <input id="cfgFlushHour" class="mono" type="number" min="-1" max="23" value="8" />
+          </div>
+          <div class="field">
+            <label for="cfgFlushMin">Flush Min (0-59, -1 off)</label>
+            <input id="cfgFlushMin" class="mono" type="number" min="-1" max="59" value="0" />
+          </div>
+        </div>
+        <div class="row-2">
+          <div class="field">
+            <label for="cfgBatch">Batch Size</label>
+            <input id="cfgBatch" class="mono" type="number" min="1" max="128" placeholder="e.g. 24" />
+          </div>
+          <div class="field">
+            <label for="cfgNtp">NTP Resync (hrs)</label>
+            <input id="cfgNtp" class="mono" type="number" min="1" max="720" placeholder="e.g. 24" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="cfgExtraJson">Extra JSON Fields (Optional)</label>
+          <input id="cfgExtraJson" class="mono" type="text" placeholder='e.g. {"modbus_id":1}' />
+        </div>
+        <div class="field">
+          <label>Target Topic (QoS 1, Retained)</label>
+          <div id="cfgTargetTopic" class="ack-box">jkajgfiHnfks/sensor/34E3EC/config/set</div>
+        </div>
+        <div class="btn-row">
+          <button id="btnSendCfg" class="success" type="button" style="flex:1;">Publish Config</button>
+          <button id="btnSendCfgAll" class="secondary" type="button" style="flex:1;" title="Publish current config to all known nodes">Publish to All</button>
+        </div>
+        <div class="btn-row">
+          <button id="btnClearRetained" class="secondary" type="button" title="Publishes empty retained payload to clear">Clear Retained Config</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT COLUMN: FLEET MANAGER, LIVE TELEMETRY, HISTORY & EVENT LOG -->
+    <div>
+      <div class="summary-strip">
+        <div class="kpi">
+          <div class="k-label">Selected Node</div>
+          <div id="kpiNode" class="k-val">—</div>
+        </div>
+        <div class="kpi">
+          <div class="k-label">Known Nodes</div>
+          <div id="kpiFleetCount" class="k-val">1</div>
+        </div>
+        <div class="kpi">
+          <div class="k-label">Profile / Batt</div>
+          <div id="kpiProfBatt" class="k-val" style="font-size:0.92rem;">—</div>
+        </div>
+        <div class="kpi">
+          <div class="k-label">Latest Seq / Time (MYT)</div>
+          <div id="kpiSeqTime" class="k-val" style="font-size:0.84rem;">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Fleet &amp; Node Management</h2>
+        <div class="toolbar">
+          <div class="filters">
+            <input id="fleetSearch" type="text" placeholder="Filter node ID, FW, slot..." />
+            <button id="btnQuickAddNode" class="secondary" type="button">+ Add Node</button>
+          </div>
+          <div class="filters">
+            <button id="btnSelectNodeForCfg" class="secondary" type="button">Use Selected for Config &amp; OTA</button>
+            <button id="btnRemoveSelectedNode" class="danger-btn" type="button">Remove Node</button>
+          </div>
+        </div>
+        <div class="table-wrap" style="max-height: 220px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Node ID</th>
+                <th>FW / Slot</th>
+                <th>Prof</th>
+                <th>Batt / RSSI</th>
+                <th>Timers (W/F)</th>
+                <th>Buffers (RAM/FS)</th>
+                <th>OTA</th>
+                <th>Last Seen (MYT)</th>
+              </tr>
+            </thead>
+            <tbody id="fleetTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 id="latestTitle">Latest Profile Metrics</h2>
+        <div id="latestMetricsGrid" class="metrics-grid">
+          <div class="hint">No telemetry received yet. Connect to MQTT to receive live node logs.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Telemetry History (Latest Time First)</h2>
+        <div class="toolbar">
+          <div class="filters">
+            <select id="filterNode" class="mono">
+              <option value="ALL">All Nodes</option>
+            </select>
+            <select id="filterProfile" class="mono">
+              <option value="ALL">All Profiles</option>
+              <option value="A">Profile A</option>
+              <option value="B">Profile B</option>
+              <option value="C">Profile C</option>
+              <option value="D">Profile D</option>
+              <option value="E">Profile E</option>
+            </select>
+            <input id="filterSearch" type="text" placeholder="Filter metric, seq, raw..." />
+          </div>
+          <div class="filters">
+            <button id="btnExportCsv" class="secondary" type="button">Export CSV</button>
+            <button id="btnClearLogs" class="secondary" type="button">Clear Table</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time (MYT)</th>
+                <th>Node</th>
+                <th>Prof</th>
+                <th>Seq</th>
+                <th>Batt</th>
+                <th>Decoded Metrics</th>
+              </tr>
+            </thead>
+            <tbody id="logTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Config / Status / OTA / ACK Log</h2>
+        <div class="toolbar">
+          <div class="filters">
+            <select id="eventCategoryFilter" class="mono">
+              <option value="ALL">All Events</option>
+              <option value="CONFIG">CONFIG</option>
+              <option value="STATUS">STATUS</option>
+              <option value="OTA">OTA</option>
+              <option value="ACK">ACK</option>
+              <option value="SYS">SYS</option>
+            </select>
+            <input id="eventSearchFilter" type="text" placeholder="Filter node, topic, payload..." />
+          </div>
+          <div class="filters">
+            <button id="btnClearEvents" class="secondary" type="button">Clear Event Log</button>
+          </div>
+        </div>
+        <div id="eventLogList" class="event-log-wrap">
+          <div class="hint" style="padding:10px;">Waiting for Config / Status / OTA / ACK events...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DISPLAY_TZ = "Asia/Kuala_Lumpur";
+    const OTA_STALE_TIMEOUT_MS = 180000;
+
+    const PROFILE_META = {
+      A: {
+        name: "1-Wire / Pulse",
+        channels: {
+          "1:1": { label: "1-Wire / Single-Wire Temp", unit: "°C" },
+          "1:2": { label: "Humidity (DHT22/AM2302)", unit: "%RH" },
+          "2:5": { label: "Pulse Counter", unit: "pulses" }
+        }
+      },
+      B: {
+        name: "2x Analog (AIN1 / AIN2)",
+        channels: {
+          "1:4": { label: "Analog Input 1 (AIN1)", unit: "V" },
+          "2:4": { label: "Analog Input 2 (AIN2)", unit: "V" }
+        }
+      },
+      C: {
+        name: "Switched VBATT + 2x Analog",
+        channels: {
+          "1:4":  { label: "Analog Input 1 (AIN1)", unit: "V" },
+          "2:4":  { label: "Analog Input 2 (AIN2)", unit: "V" },
+          "1:12": { label: "Switched Output 1 (OP1 VBATT)", unit: "state" },
+          "2:12": { label: "Switched Output 2 (OP2 VBATT)", unit: "state" }
+        }
+      },
+      D: {
+        name: "RS-485 MODBUS",
+        channels: {
+          "1:11": { label: "MODBUS Register Value", unit: "" }
+        }
+      },
+      E: {
+        name: "I²C Multi-Sensor Bus",
+        channels: {
+          "1:1":  { label: "AHT20/30 Temp", unit: "°C" },
+          "1:2":  { label: "AHT20/30 Humidity", unit: "%RH" },
+          "2:8":  { label: "BMP280 Pressure", unit: "hPa" },
+          "3:3":  { label: "BH1750 Illuminance", unit: "lx" },
+          "4:6":  { label: "INA219 Current", unit: "mA" },
+          "4:7":  { label: "INA219 Power", unit: "mW" },
+          "5:9":  { label: "MPU6050 Accel", unit: "mg" },
+          "5:10": { label: "MPU6050 Gyro", unit: "mdps" }
+        }
+      }
+    };
+
+    const TYPE_FALLBACK = {
+      1:  { label: "Temp", unit: "°C" },
+      2:  { label: "Humidity", unit: "%RH" },
+      3:  { label: "Illuminance", unit: "lx" },
+      4:  { label: "Analog Voltage", unit: "V" },
+      5:  { label: "Pulse Count", unit: "pulses" },
+      6:  { label: "Current", unit: "mA" },
+      7:  { label: "Power", unit: "mW" },
+      8:  { label: "Pressure", unit: "hPa" },
+      9:  { label: "Accel", unit: "mg" },
+      10: { label: "Gyro", unit: "mdps" },
+      11: { label: "MODBUS Value", unit: "" },
+      12: { label: "Switch State", unit: "" }
+    };
+
+    let client = null;
+    const entries = [];
+    const eventLogs = [];
+    const fleet = new Map();
+    let selectedNodeId = "34E3EC";
+    let ingestCounter = 0;
+    const otaStaleTimers = new Map();
+
+    function normalizeNodeId(raw) {
+      const s = String(raw || "").trim().toUpperCase();
+      if (!s || s === "+" || s === "#") return "";
+      return s;
+    }
+
+    function ensureNodeRecord(rawId) {
+      const id = normalizeNodeId(rawId);
+      if (!id) return null;
+      if (!fleet.has(id)) {
+        fleet.set(id, {
+          id,
+          fw: "—",
+          otaSlot: "—",
+          profile: "—",
+          battVolt: null,
+          rssi: null,
+          wakeInt: null,
+          flushInt: null,
+          ramCount: null,
+          flashCount: null,
+          otaState: "NONE",
+          otaDetail: "",
+          lastSeen: "—",
+          lastSeenMs: 0,
+          latestEntry: null
+        });
+      }
+      return fleet.get(id);
+    }
+
+    function clearOtaStaleTimer(nodeId) {
+      const id = normalizeNodeId(nodeId);
+      if (!id) return;
+      const existing = otaStaleTimers.get(id);
+      if (existing) {
+        clearTimeout(existing);
+        otaStaleTimers.delete(id);
+      }
+    }
+
+    function setNodeOtaState(nodeId, state, detailText = "") {
+      const rec = ensureNodeRecord(nodeId);
+      if (!rec) return;
+      clearOtaStaleTimer(rec.id);
+
+      const normalized = String(state || "NONE").toUpperCase();
+      rec.otaState = normalized;
+      rec.otaDetail = detailText || "";
+      rec.lastSeen = formatLocalTime(new Date());
+      rec.lastSeenMs = Date.now();
+
+      if (normalized === "DOWNLOADING") {
+        const timer = setTimeout(() => {
+          const cur = fleet.get(rec.id);
+          if (cur && cur.otaState === "DOWNLOADING") {
+            cur.otaState = "TIMED_OUT";
+            cur.otaDetail = `${cur.otaDetail || ""} (no completion/failure status after 3m)`.trim();
+            renderFleetTable();
+            refreshOtaBadgeForSelected();
+          }
+        }, OTA_STALE_TIMEOUT_MS);
+        otaStaleTimers.set(rec.id, timer);
+      }
+
+      renderFleetTable();
+      refreshOtaBadgeForSelected();
+    }
+
+    function refreshOtaBadgeForSelected() {
+      const otaNode = normalizeNodeId(document.getElementById("otaTargetNode").value) || selectedNodeId;
+      const rec = fleet.get(otaNode);
+      const badge = document.getElementById("otaStateBadge");
+      const detailEl = document.getElementById("otaStateDetail");
+
+      const state = rec ? rec.otaState : "NONE";
+      const normalized = state.toLowerCase();
+      badge.textContent = state;
+      badge.className = "ota-pill";
+      if (normalized === "downloading") badge.classList.add("downloading");
+      else if (normalized === "completed") badge.classList.add("completed");
+      else if (normalized === "failed" || normalized === "timed_out") badge.classList.add("failed");
+      else if (normalized.includes("defer")) badge.classList.add("deferred");
+
+      if (rec && (rec.otaDetail || rec.lastSeen !== "—")) {
+        detailEl.textContent = `node=${rec.id}${rec.otaDetail ? " · " + rec.otaDetail : ""} (${rec.lastSeen})`;
+      } else {
+        detailEl.textContent = "No OTA event received yet";
+      }
+    }
+
+    function syncNodeSelects(preferredId) {
+      const target = normalizeNodeId(preferredId) || selectedNodeId || "34E3EC";
+      ensureNodeRecord(target);
+      selectedNodeId = target;
+
+      const sortedIds = Array.from(fleet.keys()).sort();
+      const optionsHtml = sortedIds.map(id => `<option value="${id}">${id}</option>`).join("");
+
+      const nodeSelect = document.getElementById("nodeSelect");
+      const otaSelect = document.getElementById("otaTargetNode");
+      const filterNode = document.getElementById("filterNode");
+      const prevFilter = filterNode.value || "ALL";
+
+      nodeSelect.innerHTML = optionsHtml;
+      otaSelect.innerHTML = optionsHtml;
+      filterNode.innerHTML = `<option value="ALL">All Nodes</option>` + optionsHtml;
+
+      nodeSelect.value = selectedNodeId;
+      otaSelect.value = selectedNodeId;
+      filterNode.value = (prevFilter === "ALL" || fleet.has(prevFilter)) ? prevFilter : "ALL";
+
+      document.getElementById("kpiFleetCount").textContent = String(fleet.size);
+      updateTopicPreviews();
+      refreshOtaBadgeForSelected();
+      renderFleetTable();
+      if (fleet.get(selectedNodeId)?.latestEntry) {
+        renderLatest(fleet.get(selectedNodeId).latestEntry);
+      }
+    }
+
+    function registerDiscoveredNode(rawId, selectImmediately = false) {
+      const id = normalizeNodeId(rawId);
+      if (!id) return;
+      const existed = fleet.has(id);
+      ensureNodeRecord(id);
+      if (!existed || selectImmediately) {
+        syncNodeSelects(selectImmediately ? id : selectedNodeId);
+      } else {
+        document.getElementById("kpiFleetCount").textContent = String(fleet.size);
+        renderFleetTable();
+      }
+    }
+
+    function appendEvent(category, nodeId, summaryText) {
+      const ts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: DISPLAY_TZ,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false
+      }).format(new Date());
+
+      eventLogs.unshift({
+        ts,
+        category: String(category || "SYS").toUpperCase(),
+        node: normalizeNodeId(nodeId) || "—",
+        text: String(summaryText || "")
+      });
+      if (eventLogs.length > 300) eventLogs.length = 300;
+      renderEventLog();
+    }
+
+    function renderEventLog() {
+      const catFilter = document.getElementById("eventCategoryFilter").value;
+      const q = document.getElementById("eventSearchFilter").value.trim().toLowerCase();
+      const wrap = document.getElementById("eventLogList");
+
+      const list = eventLogs.filter(ev => {
+        if (catFilter !== "ALL" && ev.category !== catFilter) return false;
+        if (!q) return true;
+        return (
+          ev.node.toLowerCase().includes(q) ||
+          ev.category.toLowerCase().includes(q) ||
+          ev.ts.toLowerCase().includes(q) ||
+          ev.text.toLowerCase().includes(q)
+        );
+      });
+
+      if (!list.length) {
+        wrap.innerHTML = `<div class="hint" style="padding:10px;">No matching Config / Status / OTA / ACK events.</div>`;
+        return;
+      }
+
+      wrap.innerHTML = list.slice(0, 150).map(ev => `
+        <div class="event-item">
+          <span>${ev.ts}</span>
+          <span><span class="ev-cat ${ev.category}">${ev.category}</span></span>
+          <span>${ev.node}</span>
+          <span style="word-break:break-word;">${escapeHtml(ev.text)}</span>
+        </div>
+      `).join("");
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function resolveMetricMeta(profile, ch, type) {
+      const pMeta = PROFILE_META[profile];
+      const key = `${ch}:${type}`;
+      if (pMeta && pMeta.channels[key]) {
+        return pMeta.channels[key];
+      }
+      const tMeta = TYPE_FALLBACK[Number(type)] || { label: `Type t${type}`, unit: "" };
+      return { label: `CH${ch} · ${tMeta.label}`, unit: tMeta.unit };
+    }
+
+    function formatLocalTime(dateObj, timeZone = DISPLAY_TZ) {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false
+      }).formatToParts(dateObj);
+
+      const get = type => (parts.find(p => p.type === type) || {}).value || "00";
+      return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")}`;
+    }
+
+    function formatEpochOffset(baseSec, offsetSec, timeZone = DISPLAY_TZ) {
+      if (typeof baseSec !== "number" || Number.isNaN(baseSec)) {
+        return formatLocalTime(new Date(), timeZone);
+      }
+      const d = new Date((baseSec + (Number(offsetSec) || 0)) * 1000);
+      return formatLocalTime(d, timeZone);
+    }
+
+    function parseTimeToMs(raw) {
+      if (raw == null) return null;
+      if (typeof raw === "number" && !Number.isNaN(raw)) {
+        return raw < 1e12 ? raw * 1000 : raw;
+      }
+      const str = String(raw).trim();
+      if (!str) return null;
+      if (/^\d+(\.\d+)?$/.test(str)) {
+        const num = Number(str);
+        return num < 1e12 ? num * 1000 : num;
+      }
+      let normalized = str.replace(" ", "T");
+      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(normalized)) {
+        normalized += "+08:00";
+      }
+      const ms = Date.parse(normalized);
+      return Number.isNaN(ms) ? null : ms;
+    }
+
+    function extractNodeFromTopic(topic, prefix) {
+      const cleanTopic = String(topic || "");
+      const cleanPrefix = String(prefix || "").replace(/\/+$/, "");
+      if (!cleanPrefix || !cleanTopic.startsWith(cleanPrefix + "/")) return "";
+      const rest = cleanTopic.slice(cleanPrefix.length + 1);
+      const parts = rest.split("/");
+      if (parts.length >= 2) {
+        return normalizeNodeId(parts[0]);
+      }
+      return "";
+    }
+
+    function handleStatusAndOtaMessage(topic, text, topicNode) {
+      let obj = null;
+      try {
+        obj = JSON.parse(text);
+      } catch {
+        return false;
+      }
+      if (!obj || typeof obj !== "object") return false;
+
+      const nodeId = normalizeNodeId(obj.id || obj.node || topicNode);
+      if (nodeId) {
+        const rec = ensureNodeRecord(nodeId);
+        rec.lastSeen = formatLocalTime(new Date());
+        rec.lastSeenMs = Date.now();
+        if (obj.fw) rec.fw = String(obj.fw);
+        if (obj.ota_slot) rec.otaSlot = String(obj.ota_slot);
+        if (obj.profile) rec.profile = String(obj.profile).toUpperCase();
+        if (typeof obj.v_batt === "number") rec.battVolt = obj.v_batt;
+        if (typeof obj.rssi === "number") rec.rssi = obj.rssi;
+        if (typeof obj.wake_int === "number") rec.wakeInt = obj.wake_int;
+        if (typeof obj.flush_int === "number") rec.flushInt = obj.flush_int;
+        if (typeof obj.ram_count === "number") rec.ramCount = obj.ram_count;
+        if (typeof obj.flash_count === "number") rec.flashCount = obj.flash_count;
+        syncNodeSelects(selectedNodeId);
+      }
+
+      if (obj.ota) {
+        const parts = [];
+        if (obj.fw) parts.push(`fw=${obj.fw}`);
+        if (obj.detail) parts.push(`detail=${obj.detail}`);
+        setNodeOtaState(nodeId, obj.ota, parts.join(" · "));
+        appendEvent("OTA", nodeId, `[${topic}] ota=${obj.ota}${obj.detail ? " (" + obj.detail + ")" : ""}`);
+        return true;
+      }
+
+      if (topic.endsWith("/status")) {
+        appendEvent("STATUS", nodeId, `[${topic}] ${text}`);
+        return true;
+      }
+
+      return false;
+    }
+
+    function parseSerialLogLine(line, fallbackNode) {
+      const trimmed = line.trim();
+      if (!trimmed.includes("[LOG]")) return null;
+
+      const nodeMatch = trimmed.match(/Node:\s*([^\s|]+)/);
+      const profMatch = trimmed.match(/Prof:\s*([A-E])/i);
+      const seqMatch  = trimmed.match(/Seq:\s*(\d+)/);
+      const timeMatch = trimmed.match(/Time:\s*([^|]+)/);
+      const battMatch = trimmed.match(/Batt:\s*([0-9.]+)\s*V?/i);
+
+      const metrics = [];
+      const tupleRegex = /\[ch(\d+):t(\d+)=([-+]?[0-9]*\.?[0-9]+)\]/g;
+      let m;
+      while ((m = tupleRegex.exec(trimmed)) !== null) {
+        metrics.push({
+          ch: Number(m[1]),
+          type: Number(m[2]),
+          val: Number(m[3])
+        });
+      }
+
+      if (!nodeMatch && !profMatch && metrics.length === 0) return null;
+
+      const now = new Date();
+      const timeStr = timeMatch ? timeMatch[1].trim() : formatLocalTime(now);
+      const timeMs = timeMatch ? (parseTimeToMs(timeStr) ?? now.getTime()) : now.getTime();
+
+      return {
+        node: normalizeNodeId(nodeMatch ? nodeMatch[1] : fallbackNode) || selectedNodeId,
+        profile: profMatch ? profMatch[1].toUpperCase() : "A",
+        seq: seqMatch ? Number(seqMatch[1]) : null,
+        time: timeStr,
+        timeMs,
+        battVolt: battMatch ? Number(battMatch[1]) : null,
+        metrics,
+        raw: trimmed
+      };
+    }
+
+    function parseJsonPayload(payloadStr, fallbackNode) {
+      try {
+        const obj = JSON.parse(payloadStr);
+
+        if (Array.isArray(obj)) {
+          const header = obj.find(item => item && (item.id || item.node)) || {};
+          const samples = obj.filter(item => item && Array.isArray(item.m));
+          if (!samples.length) return null;
+
+          const node = normalizeNodeId(header.id || header.node || fallbackNode) || selectedNodeId;
+          const baseEpoch = typeof header.b === "number" ? header.b : null;
+          const battVolt = typeof header.v === "number"
+            ? (header.v > 20 ? header.v / 1000 : header.v)
+            : null;
+          const rssi = typeof header.rssi === "number" ? header.rssi : null;
+          const fallbackMs = Date.now();
+
+          return samples.map(smp => {
+            const profile = String(smp.p || "A").toUpperCase();
+            const metrics = smp.m.map(tuple => ({
+              ch: Number(tuple[0]),
+              type: Number(tuple[1]),
+              val: Number(tuple[2]) / 100
+            }));
+            const timeMs = baseEpoch !== null
+              ? (baseEpoch + (Number(smp.o) || 0)) * 1000
+              : fallbackMs;
+
+            return {
+              node,
+              profile,
+              seq: smp.s !== undefined && smp.s !== null ? Number(smp.s) : null,
+              time: formatEpochOffset(baseEpoch, smp.o),
+              timeMs,
+              battVolt,
+              rssi,
+              metrics,
+              raw: JSON.stringify(smp)
+            };
+          });
+        }
+
+        const rawList = obj.metrics || obj.samples || obj.m;
+        if (!Array.isArray(rawList)) return null;
+
+        const profRaw = obj.profile ?? obj.prof ?? obj.p ?? "A";
+        const profMap = { "1": "A", "2": "B", "3": "C", "4": "D", "5": "E" };
+        const profile = (profMap[String(profRaw)] || String(profRaw)).toUpperCase();
+
+        const metrics = rawList.map(item => {
+          if (Array.isArray(item)) {
+            return { ch: Number(item[0]), type: Number(item[1]), val: Number(item[2]) / 100 };
+          }
+          const ch = Number(item.ch ?? 1);
+          const type = Number(item.type ?? 0);
+          let val = Number(item.val ?? 0);
+          if (obj.scaled100 === true) val = val / 100;
+          return { ch, type, val };
+        });
+
+        const now = new Date();
+        let resolvedTime = formatLocalTime(now);
+        let timeMs = now.getTime();
+        if (typeof obj.b === "number") {
+          resolvedTime = formatEpochOffset(obj.b, obj.o || 0);
+          timeMs = (obj.b + (Number(obj.o) || 0)) * 1000;
+        } else if (obj.time || obj.timestamp) {
+          const rawT = obj.time || obj.timestamp;
+          resolvedTime = typeof rawT === "number" ? formatEpochOffset(rawT < 1e12 ? rawT : rawT / 1000, 0) : String(rawT);
+          timeMs = parseTimeToMs(rawT) ?? now.getTime();
+        }
+
+        const rawSeq = obj.seq ?? obj.s ?? null;
+        return {
+          node: normalizeNodeId(obj.node || obj.deviceId || obj.id || fallbackNode) || selectedNodeId,
+          profile,
+          seq: rawSeq !== null && rawSeq !== undefined ? Number(rawSeq) : null,
+          time: resolvedTime,
+          timeMs,
+          battVolt: obj.battVolt ?? obj.batt ?? (typeof obj.v === "number" ? obj.v / 1000 : null),
+          rssi: typeof obj.rssi === "number" ? obj.rssi : null,
+          metrics,
+          raw: payloadStr
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    function sortEntriesDescending() {
+      entries.sort((a, b) => {
+        const aTime = typeof a.timeMs === "number" && !Number.isNaN(a.timeMs)
+          ? a.timeMs
+          : (parseTimeToMs(a.time) ?? 0);
+        const bTime = typeof b.timeMs === "number" && !Number.isNaN(b.timeMs)
+          ? b.timeMs
+          : (parseTimeToMs(b.time) ?? 0);
+
+        if (bTime !== aTime) return bTime - aTime;
+
+        if ((a.node || "") === (b.node || "")) {
+          const aHasSeq = typeof a.seq === "number" && !Number.isNaN(a.seq);
+          const bHasSeq = typeof b.seq === "number" && !Number.isNaN(b.seq);
+          if (aHasSeq && bHasSeq && b.seq !== a.seq) {
+            return b.seq - a.seq;
+          }
+        }
+
+        return (b._order || 0) - (a._order || 0);
+      });
+    }
+
+    function ingestParsedResult(parsed) {
+      if (!parsed) return false;
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      if (!list.length) return false;
+
+      let touchedNewNode = false;
+      for (const item of list) {
+        if (!item) continue;
+        const nId = normalizeNodeId(item.node);
+        if (nId) {
+          if (!fleet.has(nId)) touchedNewNode = true;
+          const rec = ensureNodeRecord(nId);
+          rec.profile = item.profile || rec.profile;
+          if (item.battVolt !== null && !Number.isNaN(item.battVolt)) rec.battVolt = item.battVolt;
+          if (item.rssi !== null && !Number.isNaN(item.rssi)) rec.rssi = item.rssi;
+          rec.lastSeen = item.time || formatLocalTime(new Date());
+          rec.lastSeenMs = item.timeMs || Date.now();
+          if (!rec.latestEntry || (item.timeMs || 0) >= (rec.latestEntry.timeMs || 0)) {
+            rec.latestEntry = item;
+          }
+        }
+        entries.push({ ...item, _order: ++ingestCounter });
+      }
+
+      if (entries.length > 2000) {
+        entries.length = 2000;
+      }
+
+      sortEntriesDescending();
+      if (touchedNewNode) syncNodeSelects(selectedNodeId);
+      else renderFleetTable();
+
+      const focusEntry = fleet.get(selectedNodeId)?.latestEntry || entries[0];
+      if (focusEntry) renderLatest(focusEntry);
+      renderTable();
+      return true;
+    }
+
+    function renderLatest(entry) {
+      if (!entry) return;
+      const pInfo = PROFILE_META[entry.profile] || { name: "Custom Profile" };
+      document.getElementById("kpiNode").textContent = entry.node || "—";
+      document.getElementById("kpiProfBatt").textContent =
+        `${entry.profile} · ${entry.battVolt !== null && !Number.isNaN(entry.battVolt) ? entry.battVolt.toFixed(2) + "V" : "—"}`;
+      document.getElementById("kpiSeqTime").textContent =
+        `#${entry.seq ?? "—"} · ${entry.time}`;
+      document.getElementById("latestTitle").textContent =
+        `Latest Profile ${entry.profile} Metrics (${entry.node}) · Seq #${entry.seq ?? "—"}`;
+
+      const grid = document.getElementById("latestMetricsGrid");
+      if (!entry.metrics.length) {
+        grid.innerHTML = `<div class="hint">No metric tuples in this entry.</div>`;
+        return;
+      }
+
+      grid.innerHTML = entry.metrics.map(m => {
+        const meta = resolveMetricMeta(entry.profile, m.ch, m.type);
+        const formattedVal = meta.unit === "state"
+          ? (Number(m.val) >= 0.5 ? "1 (ON)" : "0 (OFF)")
+          : `${Number(m.val).toFixed(2)}${meta.unit ? " " + meta.unit : ""}`;
+
+        return `
+          <div class="metric-tile">
+            <div class="m-top">
+              <span>ch${m.ch} · t${m.type}</span>
+              <span>Profile ${entry.profile}</span>
+            </div>
+            <div class="m-name">${meta.label}</div>
+            <div class="m-val">${formattedVal}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderFleetTable() {
+      const q = document.getElementById("fleetSearch").value.trim().toLowerCase();
+      const tbody = document.getElementById("fleetTableBody");
+
+      const list = Array.from(fleet.values())
+        .filter(n => {
+          if (!q) return true;
+          return (
+            n.id.toLowerCase().includes(q) ||
+            n.fw.toLowerCase().includes(q) ||
+            n.otaSlot.toLowerCase().includes(q) ||
+            n.profile.toLowerCase().includes(q) ||
+            n.otaState.toLowerCase().includes(q)
+          );
+        })
+        .sort((a, b) => a.id.localeCompare(b.id));
+
+      tbody.innerHTML = list.map(n => {
+        const isSel = n.id === selectedNodeId;
+        const battStr = n.battVolt !== null ? `${n.battVolt.toFixed(2)}V` : "—";
+        const rssiStr = n.rssi !== null ? `${n.rssi}dBm` : "—";
+        const timersStr = `${n.wakeInt ?? "—"}s / ${n.flushInt ?? "—"}s`;
+        const bufStr = `${n.ramCount ?? "—"} / ${n.flashCount ?? "—"}`;
+        const stLower = n.otaState.toLowerCase();
+        let pillClass = "ota-pill";
+        if (stLower === "downloading") pillClass += " downloading";
+        else if (stLower === "completed") pillClass += " completed";
+        else if (stLower === "failed" || stLower === "timed_out") pillClass += " failed";
+        else if (stLower.includes("defer")) pillClass += " deferred";
+
+        return `
+          <tr data-node="${n.id}" class="${isSel ? "node-row-selected" : ""}" style="cursor:pointer;">
+            <td class="mono"><strong>${n.id}</strong>${isSel ? " <span class='chip'>SEL</span>" : ""}</td>
+            <td class="mono">${escapeHtml(n.fw)} <span class="hint">(${escapeHtml(n.otaSlot)})</span></td>
+            <td class="mono"><strong>${escapeHtml(n.profile)}</strong></td>
+            <td class="mono">${battStr} · ${rssiStr}</td>
+            <td class="mono">${timersStr}</td>
+            <td class="mono">${bufStr}</td>
+            <td><span class="${pillClass}">${escapeHtml(n.otaState)}</span></td>
+            <td class="mono">${escapeHtml(n.lastSeen)}</td>
+          </tr>
+        `;
+      }).join("");
+
+      tbody.querySelectorAll("tr[data-node]").forEach(row => {
+        row.addEventListener("click", () => {
+          const clickedId = row.getAttribute("data-node");
+          if (clickedId) {
+            syncNodeSelects(clickedId);
+          }
+        });
+      });
+    }
+
+    function renderTable() {
+      const nodeFilter = document.getElementById("filterNode").value;
+      const profFilter = document.getElementById("filterProfile").value;
+      const q = document.getElementById("filterSearch").value.trim().toLowerCase();
+      const tbody = document.getElementById("logTableBody");
+
+      const filtered = entries.filter(e => {
+        if (nodeFilter !== "ALL" && normalizeNodeId(e.node) !== nodeFilter) return false;
+        if (profFilter !== "ALL" && e.profile !== profFilter) return false;
+        if (!q) return true;
+        return (
+          (e.node || "").toLowerCase().includes(q) ||
+          (e.profile || "").toLowerCase().includes(q) ||
+          (e.time || "").toLowerCase().includes(q) ||
+          String(e.seq ?? "").includes(q) ||
+          (e.raw || "").toLowerCase().includes(q)
+        );
+      });
+
+      tbody.innerHTML = filtered.slice(0, 200).map(e => {
+        const chips = e.metrics.map(m => {
+          const meta = resolveMetricMeta(e.profile, m.ch, m.type);
+          const valStr = meta.unit === "state"
+            ? (Number(m.val) >= 0.5 ? "ON" : "OFF")
+            : `${Number(m.val).toFixed(2)}${meta.unit ? " " + meta.unit : ""}`;
+          return `<span class="chip" title="${escapeHtml(meta.label)}">ch${m.ch}:t${m.type}=${escapeHtml(valStr)}</span>`;
+        }).join("");
+
+        return `
+          <tr>
+            <td class="mono">${escapeHtml(e.time || "—")}</td>
+            <td class="mono">${escapeHtml(e.node || "—")}</td>
+            <td class="mono"><strong>${escapeHtml(e.profile)}</strong></td>
+            <td class="mono"><strong>${e.seq ?? "—"}</strong></td>
+            <td class="mono">${e.battVolt !== null ? e.battVolt.toFixed(2) + "V" : "—"}</td>
+            <td>${chips || `<span class="mono">${escapeHtml(e.raw)}</span>`}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function updateTopicPreviews() {
+      const prefix = document.getElementById("topicPrefix").value.trim().replace(/\/+$/, "");
+      const devId = normalizeNodeId(document.getElementById("nodeSelect").value) || selectedNodeId;
+      const otaNode = normalizeNodeId(document.getElementById("otaTargetNode").value) || devId;
+      document.getElementById("cfgTargetTopic").textContent = `${prefix}/${devId}/config/set`;
+      document.getElementById("otaTargetTopic").textContent = `${prefix}/${otaNode}/ota/set`;
+    }
+
+    function buildConfigPayload() {
+      const payload = {
+        profile: document.getElementById("cfgProfile").value
+      };
+      const wake = document.getElementById("cfgWake").value.trim();
+      const flush = document.getElementById("cfgFlush").value.trim();
+      const flushHr = document.getElementById("cfgFlushHour").value.trim();
+      const flushMin = document.getElementById("cfgFlushMin").value.trim();
+      const batch = document.getElementById("cfgBatch").value.trim();
+      const ntp = document.getElementById("cfgNtp").value.trim();
+      const extra = document.getElementById("cfgExtraJson").value.trim();
+
+      if (wake !== "") payload.wake_interval = Number(wake);
+      if (flush !== "") payload.flush_interval = Number(flush);
+      if (flushHr !== "") payload.flush_hour = Number(flushHr);
+      if (flushMin !== "") payload.flush_min = Number(flushMin);
+      if (batch !== "") payload.batch_size = Number(batch);
+      if (ntp !== "") payload.ntp_resync_hours = Number(ntp);
+
+      if (extra) {
+        const extraObj = JSON.parse(extra);
+        Object.assign(payload, extraObj);
+      }
+      return JSON.stringify(payload);
+    }
+
+    function setConnStatus(state, text) {
+      const dot = document.getElementById("connDot");
+      dot.className = "status-dot " + state;
+      document.getElementById("connText").textContent = text;
+    }
+
+    function connectMqtt() {
+      if (client) {
+        client.end(true);
+        client = null;
+      }
+      const url = document.getElementById("brokerUrl").value.trim();
+      const prefix = document.getElementById("topicPrefix").value.trim().replace(/\/+$/, "");
+      const username = document.getElementById("mqttUser").value.trim() || undefined;
+      const password = document.getElementById("mqttPass").value || undefined;
+
+      setConnStatus("", "Connecting...");
+      client = mqtt.connect(url, {
+        clientId: "flexsense_ui_" + Math.random().toString(16).slice(2, 8),
+        username,
+        password,
+        clean: true,
+        reconnectPeriod: 4000
+      });
+
+      client.on("connect", () => {
+        setConnStatus("connected", `Connected (${url})`);
+        const subPattern = `${prefix}/#`;
+        client.subscribe(subPattern, { qos: 1 }, (err) => {
+          if (err) appendEvent("SYS", selectedNodeId, `Subscribe error: ${err.message}`);
+          else appendEvent("SYS", selectedNodeId, `Subscribed to ${subPattern}`);
+        });
+      });
+
+      client.on("reconnect", () => setConnStatus("", "Reconnecting..."));
+      client.on("error", (err) => {
+        setConnStatus("error", `Error: ${err.message}`);
+        appendEvent("SYS", selectedNodeId, `MQTT error: ${err.message}`);
+      });
+      client.on("close", () => setConnStatus("", "Disconnected"));
+
+      client.on("message", (topic, message) => {
+        const text = message.toString();
+        const topicNode = extractNodeFromTopic(topic, prefix);
+        if (topicNode) registerDiscoveredNode(topicNode, false);
+
+        const handledStatusOrOta = handleStatusAndOtaMessage(topic, text, topicNode);
+        if (!handledStatusOrOta && (topic.endsWith("/ack") || topic.endsWith("/config/ack"))) {
+          appendEvent("ACK", topicNode || selectedNodeId, `[${topic}] ${text}`);
+          return;
+        }
+
+        if (!handledStatusOrOta) {
+          const parsed = parseSerialLogLine(text, topicNode || selectedNodeId) ||
+                         parseJsonPayload(text, topicNode || selectedNodeId);
+          ingestParsedResult(parsed);
+        }
+      });
+    }
+
+    function promptAndAddNode() {
+      const entered = prompt("Enter Node ID (e.g. 34E3EC or A1B2C3):", "");
+      const clean = normalizeNodeId(entered);
+      if (!clean) return;
+      syncNodeSelects(clean);
+      appendEvent("SYS", clean, `Added and selected node ${clean}`);
+    }
+
+    document.getElementById("topicPrefix").addEventListener("input", updateTopicPreviews);
+    document.getElementById("nodeSelect").addEventListener("change", (e) => {
+      syncNodeSelects(e.target.value);
+    });
+    document.getElementById("btnAddNode").addEventListener("click", promptAndAddNode);
+    document.getElementById("btnQuickAddNode").addEventListener("click", promptAndAddNode);
+
+    document.getElementById("btnSelectNodeForCfg").addEventListener("click", () => {
+      syncNodeSelects(selectedNodeId);
+      appendEvent("SYS", selectedNodeId, `Target node set to ${selectedNodeId} for Config & OTA`);
+    });
+
+    document.getElementById("btnRemoveSelectedNode").addEventListener("click", () => {
+      if (fleet.size <= 1) {
+        appendEvent("SYS", selectedNodeId, "At least one node must remain in the fleet list.");
+        return;
+      }
+      const idToRemove = selectedNodeId;
+      clearOtaStaleTimer(idToRemove);
+      fleet.delete(idToRemove);
+      const nextId = Array.from(fleet.keys()).sort()[0];
+      syncNodeSelects(nextId);
+      appendEvent("SYS", idToRemove, `Removed node ${idToRemove} from fleet list.`);
+    });
+
+    document.getElementById("otaTargetNode").addEventListener("change", () => {
+      updateTopicPreviews();
+      refreshOtaBadgeForSelected();
+    });
+
+    document.getElementById("btnTriggerOta").addEventListener("click", () => {
+      if (!client || !client.connected) {
+        appendEvent("OTA", selectedNodeId, "Cannot trigger OTA: MQTT client is not connected.");
+        return;
+      }
+      const otaNode = normalizeNodeId(document.getElementById("otaTargetNode").value);
+      const url = document.getElementById("otaUrl").value.trim();
+      if (!otaNode || !url) {
+        appendEvent("OTA", otaNode || selectedNodeId, "Select a Node ID and enter a valid .bin URL.");
+        return;
+      }
+      const prefix = document.getElementById("topicPrefix").value.trim().replace(/\/+$/, "");
+      const topic = `${prefix}/${otaNode}/ota/set`;
+      const payload = JSON.stringify({ url });
+      client.publish(topic, payload, { qos: 1, retain: true }, (err) => {
+        if (err) {
+          appendEvent("OTA", otaNode, `Publish failed: ${err.message}`);
+        } else {
+          appendEvent("OTA", otaNode, `Queued OTA (QoS 1, retained) on ${topic}: ${payload}`);
+          setNodeOtaState(otaNode, "DOWNLOADING", `queued (${url})`);
+        }
+      });
+    });
+
+    document.getElementById("btnQueueAllOta").addEventListener("click", () => {
+      if (!client || !client.connected) {
+        appendEvent("OTA", selectedNodeId, "Cannot trigger OTA: MQTT client is not connected.");
+        return;
+      }
+      const url = document.getElementById("otaUrl").value.trim();
+      if (!url) {
+        appendEvent("OTA", selectedNodeId, "Enter a valid .bin URL first.");
+        return;
+      }
+      const prefix = document.getElementById("topicPrefix").value.trim().replace(/\/+$/, "");
+      const payload = JSON.stringify({ url });
+      for (const nId of fleet.keys()) {
+        const topic = `${prefix}/${nId}/ota/set`;
+        client.publish(topic, payload, { qos: 1, retain: true });
+        setNodeOtaState(nId, "DOWNLOADING", `queued for all (${url})`);
+        appendEvent("OTA", nId, `Queued OTA on ${topic}`);
+      }
+    });
+
+    document.getElementById("btnClearOta").addEventListener("click", () => {
+      if (!client || !client.connected) {
+        appendEvent("OTA", selectedNodeId, "Cannot clear OTA: MQTT client is not connected.");
+        return;
+      }
+      const otaNode = normalizeNodeId(document.getElementById("otaTargetNode").value);
+      const prefix = document.getElementById("topicPrefix").value.trim().replace(/\/+$/, "");
+      const topic = `${prefix}/${otaNode}/ota/set`;
+      client.publish(topic, "", { qos: 1, retain: true }, (err) => {
+        if (err) {
+          appendEvent("OTA", otaNode, `Clear failed: ${err.message}`);
+        } else {
+          appendEvent("OTA", otaNode, `Cleared retained OTA trigger on ${topic}`);
+          setNodeOtaState(otaNode, "NONE", "Retained OTA trigger cleared");
+        }
+      });
+    });
+
+    document.getElementById("btnResetOtaBadge").addEventListener("click", () => {
+      const otaNode = normalizeNodeId(document.getElementById("otaTargetNode").value) || selectedNodeId;
+      setNodeOtaState(otaNode, "FAILED", "manually marked failed / reset");
+      appendEvent("OTA", otaNode, "OTA badge manually marked FAILED / reset");
+    });
+
+    document.getElementById("btnConnect").addEventListener("click", connectMqtt);
+    document.getElementById("btnDisconnect").addEventListener("click", () => {
+      if (client) client.end(true);
+      setConnStatus("", "Disconnected");
+    });
+
+    document.getElementById("btnSendCfg").addEventListener("click", () => {
+      if (!client || !client.connected) {
+        appendEvent("CONFIG", selectedNodeId, "Cannot publish: MQTT client is not connected.");
+        return;
+      }
+      try {
+        const payload = buildConfigPayload();
+        const prefix = document.getElementById("topicPrefix").value.trim().replace(/\/+$/, "");
+        const targetNode = normalizeNodeId(document.getElementById("nodeSelect").value) || selectedNodeId;
+        const topic = `${prefix}/${targetNode}/config/set`;
+        client.publish(topic, payload, { qos: 1, retain: true }, (err) => {
+          if (err) appendEvent("CONFIG", targetNode, `Publish failed: ${err.message}`);
+          else appendEvent("CONFIG", targetNode, `Published (QoS 1, retained) to ${topic}: ${payload}`);
+        });
+      } catch (e) {
+        appendEvent("CONFIG", selectedNodeId, `Invalid JSON in extra fields: ${e.message}`);
+      }
+    });
+
+    document.getElementById("btnSendCfgAll").addEventListener("click", () => {
+      if (!client || !client.connected) {
+        appendEvent("CONFIG", selectedNodeId, "Cannot publish: MQTT client is not connected.");
+        return;
+      }
+      try {
+        const payload = buildConfigPayload();
+        const prefix = document.getElementById("topicPrefix").value.trim().replace(/\/+$/, "");
+        for (const nId of fleet.keys()) {
+          const topic = `${prefix}/${nId}/config/set`;
+          client.publish(topic, payload, { qos: 1, retain: true });
+          appendEvent("CONFIG", nId, `Published to ${topic}: ${payload}`);
+        }
+      } catch (e) {
+        appendEvent("CONFIG", selectedNodeId, `Invalid JSON in extra fields: ${e.message}`);
+      }
+    });
+
+    document.getElementById("btnClearRetained").addEventListener("click", () => {
+      if (!client || !client.connected) {
+        appendEvent("CONFIG", selectedNodeId, "Cannot clear retained: MQTT client is not connected.");
+        return;
+      }
+      const prefix = document.getElementById("topicPrefix").value.trim().replace(/\/+$/, "");
+      const targetNode = normalizeNodeId(document.getElementById("nodeSelect").value) || selectedNodeId;
+      const topic = `${prefix}/${targetNode}/config/set`;
+      client.publish(topic, "", { qos: 1, retain: true }, (err) => {
+        if (err) appendEvent("CONFIG", targetNode, `Clear failed: ${err.message}`);
+        else appendEvent("CONFIG", targetNode, `Cleared retained config on ${topic}`);
+      });
+    });
+
+    document.getElementById("filterNode").addEventListener("change", renderTable);
+    document.getElementById("filterProfile").addEventListener("change", renderTable);
+    document.getElementById("filterSearch").addEventListener("input", renderTable);
+    document.getElementById("eventCategoryFilter").addEventListener("change", renderEventLog);
+    document.getElementById("eventSearchFilter").addEventListener("input", renderEventLog);
+
+    document.getElementById("btnClearEvents").addEventListener("click", () => {
+      eventLogs.length = 0;
+      renderEventLog();
+    });
+
+    document.getElementById("btnClearLogs").addEventListener("click", () => {
+      entries.length = 0;
+      renderTable();
+    });
+
+    document.getElementById("btnExportCsv").addEventListener("click", () => {
+      const rows = [["time_myt", "node", "profile", "seq", "batt_v", "ch", "type", "label", "val", "unit"]];
+      for (const e of entries) {
+        if (!e.metrics.length) {
+          rows.push([e.time, e.node, e.profile, e.seq ?? "", e.battVolt ?? "", "", "", "", "", ""]);
+          continue;
+        }
+        for (const m of e.metrics) {
+          const meta = resolveMetricMeta(e.profile, m.ch, m.type);
+          rows.push([e.time, e.node, e.profile, e.seq ?? "", e.battVolt ?? "", m.ch, m.type, meta.label, m.val, meta.unit]);
+        }
+      }
+      const csv = rows.map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `flexsense_telemetry_${Date.now()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    syncNodeSelects("34E3EC");
+  </script>
+</body>
+</html>
